@@ -90,6 +90,19 @@ async function freshUser(req, res, next) { next(); } // verifyAuth already loads
 app.get("/api/health", (_req, res) => res.json({ ok: true, service: "pizzaHub-express" }));
 app.get("/", (_req, res) => res.send("PizzaHub API"));
 
+app.get("/api/users/me", requireAuth, freshUser, (req, res) => res.json(publicUser(req.user)));
+app.patch("/api/users/me/profile", requireAuth, async (req, res) => {
+  const { name, image } = req.body || {};
+  const upd = {};
+  if (typeof name === "string" && name.trim()) upd.name = name.trim();
+  if (typeof image === "string" && /^https?:\/\//.test(image)) upd.image = image;
+  if (!Object.keys(upd).length) return res.status(400).json({ error: "Nothing to update" });
+  const users = await col("user");
+  await users.updateOne({ _id: oid(req.user.id) || req.user.id }, { $set: upd });
+  const u = await users.findOne({ _id: oid(req.user.id) || req.user.id });
+  res.json(publicUser(u));
+});
+
 app.use((err, _req, res, _next) => { console.error(err); res.status(err.status || 500).json({ error: err.message || "Server error" }); });
 
 ensureIndexes()
