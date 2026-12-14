@@ -233,6 +233,40 @@ app.patch("/api/admin/pizzas/:id/status", requireAuth, requireRole("admin"), asy
   res.json(ser(await pizzas.findOne({ _id: oid(req.params.id) })));
 });
 
+// ---------- orders ----------
+app.post("/api/orders", requireAuth, async (req, res) => {
+  const { pizzaId, quantity = 1, notes = "" } = req.body || {};
+  const qty = Math.max(1, Math.min(50, +quantity || 1));
+  const pizza = await (await col("pizzas")).findOne({ _id: oid(pizzaId) });
+  if (!pizza || pizza.status !== "approved") return res.status(404).json({ error: "Pizza is not available for ordering" });
+  const now = new Date();
+  const vendorDoc = await (await col("user")).findOne({ _id: oid(pizza.vendorId) || pizza.vendorId }).catch(() => null);
+  const doc = {
+    customerId: req.user.id, customerName: req.user.name || req.user.email, customerEmail: req.user.email,
+    customerImage: req.user.image || null,
+    pizzaId: String(pizza._id), vendorId: String(pizza.vendorId), vendorName: pizza.vendorName || vendorDoc?.name || "",
+    vendorEmail: pizza.vendorEmail || vendorDoc?.email || "", vendorImage: vendorDoc?.image || null,
+    pizzaName: pizza.name, pizzaImage: pizza.image, price: pizza.price, quantity: qty,
+    total: +(pizza.price * qty).toFixed(2), notes: String(notes || "").slice(0, 500),
+    status: "pending", paymentMethod: "Demo Payment / Cash on Delivery", createdAt: now, updatedAt: now,
+  }; // prices/totals computed server-side from MongoDB pizza, never from client
+  const r = await (await col("orders")).insertOne(doc);
+  res.status(201).json(ser({ ...doc, _id: r.insertedId }));
+});
+
+app.get("/api/orders/my", requireAuth, async (req, res) => {
+  const items = await (await col("orders")).find({ customerId: req.user.id }).sort({ createdAt: -1 }).toArray();
+  res.json({ items: items.map(ser), total: items.length });
+});
+app.patch("/api/orders/:id/cancel", requireAuth, async (req, res) => {
+  const orders = await col("orders");
+  const o = await orders.findOne({ _id: oid(req.params.id), customerId: req.user.id });
+  if (!o) return res.status(404).json({ error: "Order not found" });
+  if (o.status !== "pending") return res.status(400).json({ error: "Only pending orders can be cancelled" });
+  await orders.updateOne({ _id: o._id }, { $set: { status: "cancelled", updatedAt: new Date() } });
+  res.json(ser(await orders.findOne({ _id: o._id })));
+});
+
 app.use((err, _req, res, _next) => { console.error(err); res.status(err.status || 500).json({ error: err.message || "Server error" }); });
 
 ensureIndexes()
