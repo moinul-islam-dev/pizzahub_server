@@ -24,6 +24,38 @@ const page = (req) => ({ p: Math.max(1, +req.query.page || 1), limit: Math.min(6
 const paged = (items, total, p, limit) => ({ items: items.map(ser), total, page: p, limit, pages: Math.max(1, Math.ceil(total / limit)) });
 const publicUser = (u) => u && ({ id: String(u._id || u.id), _id: String(u._id || u.id), name: u.name, email: u.email, image: u.image || null, role: u.role || "user", premium: !!u.premium, createdAt: u.createdAt });
 
+// ---------- Express auth: verified Better Auth JWTs ONLY ----------
+// Better Auth runs in Next.js with the JWT plugin (src/lib/auth.ts: jwt()).
+// Next mints short-lived JWTs (/api/auth/token); Express verifies them against
+// the JWKS published at ${BETTER_AUTH_URL}/api/auth/jwks using jose, then loads
+// the FRESH user from shared MongoDB (role/premium/name/email) — claims in the
+// token beyond `sub` are never trusted for authorization. Cookies/session tokens
+// are NOT accepted here.
+const BETTER_AUTH_URL = (process.env.BETTER_AUTH_URL || process.env.CLIENT_URL || "http://localhost:3000").replace(/\/$/, "");
+const JWKS = createRemoteJWKSet(new URL(`${BETTER_AUTH_URL}/api/auth/jwks`));
+
+function bearerToken(req) {
+  const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || "");
+  return m ? m[1].trim() : null;
+}
+
+async function userFromJwt(req) {
+  const token = bearerToken(req);
+  if (!token) return null;
+  const { payload } = await jwtVerify(token, JWKS); // throws on bad/expired token
+  const sub = payload.sub || payload.userId || payload.id;
+  const users = await col("user");
+  const user = (sub && (await users.findOne({ _id: oid(sub) || sub }).catch(() => null)))
+    || (payload.email ? await users.findOne({ email: payload.email }).catch(() => null) : null);
+  if (!user) return null;
+  return { ...publicUser(user), id: String(user._id) };
+}
+
+// Optional auth for public-but-personalized reads (e.g. non-approved pizza detail).
+async function sessionUser(req) {
+  try { return await userFromJwt(req); } catch { return null; }
+}
+
 // ---------- auth (Better Auth JWT plugin lives in Next.js; Express verifies JWTs above) ----------
 
 app.get("/api/health", (_req, res) => res.json({ ok: true, service: "pizzaHub-express" }));
