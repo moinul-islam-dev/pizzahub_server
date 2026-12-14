@@ -267,6 +267,23 @@ app.patch("/api/orders/:id/cancel", requireAuth, async (req, res) => {
   res.json(ser(await orders.findOne({ _id: o._id })));
 });
 
+app.get("/api/vendor/orders", requireAuth, requireRole("vendor"), async (req, res) => {
+  const q = { vendorId: req.user.id };
+  if (req.query.status) q.status = req.query.status;
+  const items = await (await col("orders")).find(q).sort({ createdAt: -1 }).toArray();
+  res.json({ items: items.map(ser), total: items.length });
+});
+app.patch("/api/vendor/orders/:id/status", requireAuth, requireRole("vendor"), async (req, res) => {
+  const transitions = { pending: ["accepted", "cancelled"], accepted: ["completed", "cancelled"], completed: [], cancelled: [] };
+  const { status } = req.body || {};
+  const orders = await col("orders");
+  const o = await orders.findOne({ _id: oid(req.params.id), vendorId: req.user.id });
+  if (!o) return res.status(404).json({ error: "Order not found" });
+  if (!(transitions[o.status] || []).includes(status)) return res.status(400).json({ error: `Cannot move order from ${o.status} to ${status}` });
+  await orders.updateOne({ _id: o._id }, { $set: { status, updatedAt: new Date() } });
+  res.json(ser(await orders.findOne({ _id: o._id })));
+});
+
 app.use((err, _req, res, _next) => { console.error(err); res.status(err.status || 500).json({ error: err.message || "Server error" }); });
 
 ensureIndexes()
