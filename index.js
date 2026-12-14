@@ -351,6 +351,31 @@ app.get("/api/vendor/payments", requireAuth, requireRole("vendor"), async (req, 
   res.json({ items: items.map(ser), total: items.length });
 });
 
+// ---------- admin ----------
+app.get("/api/admin/users", requireAuth, requireRole("admin"), async (req, res) => {
+  const { p, limit } = page(req);
+  const q = {};
+  if (req.query.role) q.role = req.query.role;
+  if (req.query.premium === "true") q.premium = true;
+  if (req.query.premium === "false") q.premium = { $ne: true };
+  if (req.query.search) q.$or = [{ name: new RegExp(req.query.search, "i") }, { email: new RegExp(req.query.search, "i") }];
+  const users = await col("user");
+  const [items, total] = await Promise.all([users.find(q).sort({ createdAt: -1 }).skip((p - 1) * limit).limit(limit).toArray(), users.countDocuments(q)]);
+  res.json(paged(items.map(publicUser), total, p, limit));
+});
+app.get("/api/admin/orders", requireAuth, requireRole("admin"), async (req, res) => {
+  const { p, limit } = page(req);
+  const q = {};
+  if (req.query.status) q.status = req.query.status;
+  if (req.query.search) q.$or = [{ pizzaName: new RegExp(req.query.search, "i") }, { customerEmail: new RegExp(req.query.search, "i") }, { customerName: new RegExp(req.query.search, "i") }];
+  const orders = await col("orders");
+  const [items, total] = await Promise.all([orders.find(q).sort({ createdAt: -1 }).skip((p - 1) * limit).limit(limit).toArray(), orders.countDocuments(q)]);
+  res.json(paged(items, total, p, limit));
+});
+app.get("/api/admin/payments", requireAuth, requireRole("admin"), async (req, res) => {
+  const items = await (await col("payments")).find({}).sort({ createdAt: -1 }).limit(200).toArray();
+  res.json({ items: items.map(ser), total: items.length });
+});
 app.use((err, _req, res, _next) => { console.error(err); res.status(err.status || 500).json({ error: err.message || "Server error" }); });
 
 ensureIndexes()
