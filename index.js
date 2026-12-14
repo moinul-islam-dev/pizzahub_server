@@ -103,6 +103,28 @@ app.patch("/api/users/me/profile", requireAuth, async (req, res) => {
   res.json(publicUser(u));
 });
 
+// ---------- ImgBB upload (key server-side only) ----------
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => cb(null, ["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.mimetype) ? true : new Error("Only JPG, PNG, WebP or GIF images allowed")),
+});
+// JWT-protected (signup uploads AFTER account creation, so a token exists).
+// MIME type/size validated by multer; ImgBB key stays server-side only.
+app.post("/api/upload/image", verifyAuth, upload.single("image"), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "No image file provided" });
+  if (!process.env.IMGBB_API_KEY) return res.status(500).json({ error: "ImgBB is not configured" });
+  try {
+    const form = new FormData();
+    form.append("image", new Blob([req.file.buffer], { type: req.file.mimetype }), req.file.originalname || "image");
+    form.append("name", req.file.originalname || "pizzahub-image");
+    const r = await fetch(`https://api.imgbb.com/1/upload?key=${process.env.IMGBB_API_KEY}`, { method: "POST", body: form });
+    const data = await r.json();
+    if (!r.ok || !data?.data?.url) return res.status(502).json({ error: data?.error?.message || "ImgBB upload failed" });
+    res.json({ url: data.data.url, displayUrl: data.data.display_url || data.data.url, deleteUrl: data.data.delete_url || null });
+  } catch (e) { res.status(502).json({ error: e.message || "ImgBB upload failed" }); }
+});
+
 app.use((err, _req, res, _next) => { console.error(err); res.status(err.status || 500).json({ error: err.message || "Server error" }); });
 
 ensureIndexes()
