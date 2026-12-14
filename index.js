@@ -171,6 +171,48 @@ app.get("/api/pizzas/:id", async (req, res) => {
   res.json(await pizzaView(p));
 });
 
+app.post("/api/pizzas", verifyAuth, verifyPremiumVendor, async (req, res) => {
+  const b = req.body || {};
+  const err = validPizza(b); if (err) return res.status(400).json({ error: err });
+  const now = new Date();
+  const doc = {
+    name: String(b.name).trim(), description: String(b.description).trim(), price: +b.price,
+    category: b.category || "Classic", image: String(b.image || "").trim() || "https://images.unsplash.com/photo-1513104890138-7c749659a591?w=1200&q=80&auto=format&fit=crop",
+    vendorId: req.user.id, vendorName: req.user.name || req.user.email, vendorEmail: req.user.email,
+    status: "pending", createdAt: now, updatedAt: now, // status forced server-side
+  };
+  const r = await (await col("pizzas")).insertOne(doc);
+  res.status(201).json(ser({ ...doc, _id: r.insertedId }));
+});
+
+app.get("/api/vendor/pizzas", requireAuth, requireRole("vendor"), async (req, res) => {
+  const items = await (await col("pizzas")).find({ vendorId: req.user.id }).sort({ createdAt: -1 }).toArray();
+  res.json({ items: await Promise.all(items.map(pizzaView)), total: items.length });
+});
+
+app.patch("/api/vendor/pizzas/:id", requireAuth, requireRole("vendor"), async (req, res) => {
+  const err = validPizza(req.body || {}, true); if (err) return res.status(400).json({ error: err });
+  const pizzas = await col("pizzas");
+  const existing = await pizzas.findOne({ _id: oid(req.params.id), vendorId: req.user.id });
+  if (!existing) return res.status(404).json({ error: "Pizza not found" });
+  const b = req.body;
+  const upd = { updatedAt: new Date() };
+  if (b.name !== undefined) upd.name = String(b.name).trim();
+  if (b.description !== undefined) upd.description = String(b.description).trim();
+  if (b.price !== undefined) upd.price = +b.price;
+  if (b.category !== undefined) upd.category = b.category;
+  if (b.image !== undefined) upd.image = String(b.image);
+  if (existing.status === "approved") upd.status = "pending"; // edits require re-approval
+  await pizzas.updateOne({ _id: existing._id }, { $set: upd });
+  res.json(ser(await pizzas.findOne({ _id: existing._id })));
+});
+
+app.delete("/api/vendor/pizzas/:id", requireAuth, requireRole("vendor"), async (req, res) => {
+  const r = await (await col("pizzas")).deleteOne({ _id: oid(req.params.id), vendorId: req.user.id });
+  if (!r.deletedCount) return res.status(404).json({ error: "Pizza not found" });
+  res.json({ ok: true });
+});
+
 app.use((err, _req, res, _next) => { console.error(err); res.status(err.status || 500).json({ error: err.message || "Server error" }); });
 
 ensureIndexes()
