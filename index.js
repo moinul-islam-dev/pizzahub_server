@@ -303,6 +303,54 @@ app.post("/api/stripe/create-checkout-session", requireAuth, requireRole("vendor
   } catch (e) { res.status(502).json({ error: e.message }); }
 });
 
+app.post("/api/stripe/verify-payment", requireAuth, requireRole("vendor"), async (req, res) => {
+  if (!stripe) return res.status(500).json({ error: "Stripe is not configured" });
+  const sessionId = String(req.body?.sessionId || req.body?.session_id || "");
+  if (!sessionId.startsWith("cs_")) return res.status(400).json({ error: "Invalid session ID" });
+  const payments = await col("payments");
+  const existing = await payments.findOne({ stripeSessionId: sessionId });
+  if (existing && existing.status === "paid" && String(existing.userId) === req.user.id) {
+    return res.json({ verified: true, alreadyVerified: true, premium: true, payment: ser(existing) });
+  }
+  let session, lineItems;
+  try {
+    session = await stripe.checkout.sessions.retrieve(sessionId);
+    lineItems = await stripe.checkout.sessions.listLineItems(sessionId, { limit: 10 });
+  } catch { return res.status(400).json({ error: "Checkout session not found in Stripe" }); }
+  const item = lineItems?.data?.[0];
+  const checks = [
+    session.mode === "payment",
+    session.payment_status === "paid",
+    session.metadata?.userId === req.user.id,
+    String(session.client_reference_id || "") === req.user.id,
+    item?.price?.id === PRICE_ID,
+    item?.quantity === 1,
+  ];
+  if (!checks.every(Boolean)) return res.status(400).json({ error: "Payment verification failed", verified: false });
+  if (req.user.premium) return res.json({ verified: true, alreadyVerified: true, premium: true });
+  const now = new Date();
+  const record = {
+    userId: req.user.id, email: req.user.email, stripeSessionId: sessionId,
+    paymentIntentId: typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id || null,
+    priceId: item.price.id, amount: (session.amount_total ?? item.amount_total) / 100, currency: session.currency || item.currency,
+    status: "paid", createdAt: new Date(session.created * 1000), verifiedAt: now,
+  };
+  try { await payments.insertOne(record); }
+  catch (e) { if (e.code !== 11000) throw e; const p = await payments.findOne({ stripeSessionId: sessionId }); return res.json({ verified: true, alreadyVerified: true, premium: true, payment: ser(p) }); }
+  const users = await col("user");
+  await users.updateOne({ _id: oid(req.user.id) || req.user.id }, { $set: { premium: true, stripeSessionId: sessionId, premiumPaidAt: now.toISOString() } });
+  res.json({ verified: true, premium: true, payment: ser(record) });
+});
+
+app.get("/api/stripe/payment-status", requireAuth, requireRole("vendor"), async (req, res) => {
+  const items = await (await col("payments")).find({ userId: req.user.id }).sort({ createdAt: -1 }).toArray();
+  res.json({ premium: !!req.user.premium, payments: items.map(ser) });
+});
+app.get("/api/vendor/payments", requireAuth, requireRole("vendor"), async (req, res) => {
+  const items = await (await col("payments")).find({ userId: req.user.id }).sort({ createdAt: -1 }).toArray();
+  res.json({ items: items.map(ser), total: items.length });
+});
+
 app.use((err, _req, res, _next) => { console.error(err); res.status(err.status || 500).json({ error: err.message || "Server error" }); });
 
 ensureIndexes()
