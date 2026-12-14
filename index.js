@@ -17,6 +17,13 @@ const stripe = process.env.STRIPE_SECRET_KEY ? new Stripe(process.env.STRIPE_SEC
 app.use(cors({ origin: CLIENT_URL, credentials: true, methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"] }));
 app.use(express.json({ limit: "1mb" }));
 
+// ---------- helpers ----------
+const oid = (v) => { try { return new ObjectId(v); } catch { return null; } };
+const ser = (d) => (d ? { ...d, _id: String(d._id) } : d);
+const page = (req) => ({ p: Math.max(1, +req.query.page || 1), limit: Math.min(60, Math.max(1, +req.query.limit || 12)) });
+const paged = (items, total, p, limit) => ({ items: items.map(ser), total, page: p, limit, pages: Math.max(1, Math.ceil(total / limit)) });
+const publicUser = (u) => u && ({ id: String(u._id || u.id), _id: String(u._id || u.id), name: u.name, email: u.email, image: u.image || null, role: u.role || "user", premium: !!u.premium, createdAt: u.createdAt });
+
 // ---------- auth (Better Auth JWT plugin lives in Next.js; Express verifies JWTs above) ----------
 
 app.get("/api/health", (_req, res) => res.json({ ok: true, service: "pizzaHub-express" }));
