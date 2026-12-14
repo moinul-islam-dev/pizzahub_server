@@ -376,6 +376,33 @@ app.get("/api/admin/payments", requireAuth, requireRole("admin"), async (req, re
   const items = await (await col("payments")).find({}).sort({ createdAt: -1 }).limit(200).toArray();
   res.json({ items: items.map(ser), total: items.length });
 });
+app.get("/api/admin/stats", requireAuth, requireRole("admin"), async (req, res) => {
+  const users = await col("user"), pizzas = await col("pizzas"), orders = await col("orders"), payments = await col("payments");
+  const [totalUsers, vendors, customers, premiumVendors, totalPizzas, pendingPizzas, totalOrders, pendingOrders, completedOrders, totalPayments] = await Promise.all([
+    users.countDocuments(), users.countDocuments({ role: "vendor" }), users.countDocuments({ role: "user" }),
+    users.countDocuments({ role: "vendor", premium: true }), pizzas.countDocuments(), pizzas.countDocuments({ status: "pending" }),
+    orders.countDocuments(), orders.countDocuments({ status: "pending" }), orders.countDocuments({ status: "completed" }), payments.countDocuments(),
+  ]);
+  res.json({ totalUsers, vendors, customers, premiumVendors, totalPizzas, pendingPizzas, totalOrders, pendingOrders, completedOrders, totalPayments });
+});
+app.get("/api/vendor/stats", requireAuth, requireRole("vendor"), async (req, res) => {
+  const pizzas = await col("pizzas"), orders = await col("orders");
+  const q = { vendorId: req.user.id };
+  const [totalPizzas, approved, pending, totalOrders, pendingOrders, accepted, cancelled] = await Promise.all([
+    pizzas.countDocuments(q), pizzas.countDocuments({ ...q, status: "approved" }), pizzas.countDocuments({ ...q, status: "pending" }),
+    orders.countDocuments(q), orders.countDocuments({ ...q, status: "pending" }), orders.countDocuments({ ...q, status: "accepted" }), orders.countDocuments({ ...q, status: "cancelled" }),
+  ]);
+  res.json({ totalPizzas, approved, pending, totalOrders, pendingOrders, accepted, cancelled });
+});
+app.get("/api/user/stats", requireAuth, async (req, res) => {
+  const orders = await col("orders"); const q = { customerId: req.user.id };
+  const [total, pending, accepted, cancelled, completed] = await Promise.all([
+    orders.countDocuments(q), orders.countDocuments({ ...q, status: "pending" }), orders.countDocuments({ ...q, status: "accepted" }),
+    orders.countDocuments({ ...q, status: "cancelled" }), orders.countDocuments({ ...q, status: "completed" }),
+  ]);
+  res.json({ total, pending, accepted, cancelled, completed });
+});
+
 app.use((err, _req, res, _next) => { console.error(err); res.status(err.status || 500).json({ error: err.message || "Server error" }); });
 
 ensureIndexes()
