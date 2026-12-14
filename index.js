@@ -213,6 +213,26 @@ app.delete("/api/vendor/pizzas/:id", requireAuth, requireRole("vendor"), async (
   res.json({ ok: true });
 });
 
+// ---------- admin: pizzas ----------
+app.get("/api/admin/pizzas/pending", requireAuth, requireRole("admin"), async (req, res) => {
+  const items = await (await col("pizzas")).find({ status: "pending" }).sort({ createdAt: -1 }).toArray();
+  res.json({ items: await Promise.all(items.map(pizzaView)), total: items.length });
+});
+app.get("/api/admin/pizzas", requireAuth, requireRole("admin"), async (req, res) => {
+  const { p, limit } = page(req);
+  const q = {}; if (req.query.status) q.status = req.query.status;
+  const pizzas = await col("pizzas");
+  const [items, total] = await Promise.all([pizzas.find(q).sort({ createdAt: -1 }).skip((p - 1) * limit).limit(limit).toArray(), pizzas.countDocuments(q)]);
+  res.json(paged(await Promise.all(items.map(pizzaView)), total, p, limit));
+});
+app.patch("/api/admin/pizzas/:id/status", requireAuth, requireRole("admin"), async (req, res) => {
+  const { status } = req.body || {};
+  if (!["approved", "rejected"].includes(status)) return res.status(400).json({ error: "Status must be approved or rejected" });
+  const pizzas = await col("pizzas");
+  await pizzas.updateOne({ _id: oid(req.params.id) }, { $set: { status, updatedAt: new Date() } });
+  res.json(ser(await pizzas.findOne({ _id: oid(req.params.id) })));
+});
+
 app.use((err, _req, res, _next) => { console.error(err); res.status(err.status || 500).json({ error: err.message || "Server error" }); });
 
 ensureIndexes()
