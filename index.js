@@ -284,6 +284,25 @@ app.patch("/api/vendor/orders/:id/status", requireAuth, requireRole("vendor"), a
   res.json(ser(await orders.findOne({ _id: o._id })));
 });
 
+// ---------- Stripe premium (NO webhooks) ----------
+app.post("/api/stripe/create-checkout-session", requireAuth, requireRole("vendor"), async (req, res) => {
+  if (!stripe) return res.status(500).json({ error: "Stripe is not configured" });
+  if (req.user.premium) return res.status(400).json({ error: "Premium is already active" });
+  try {
+    const session = await stripe.checkout.sessions.create({
+      mode: "payment",
+      customer_email: req.user.email, // auto-populated from trusted session, never client input
+      line_items: [{ price: PRICE_ID, quantity: 1 }],
+      client_reference_id: req.user.id,
+      metadata: { userId: req.user.id, email: req.user.email, product: "vendor-premium-lifetime" },
+      success_url: `${CLIENT_URL}/dashboard/premium/success?session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${CLIENT_URL}/dashboard?view=premium`,
+      payment_intent_data: { description: "PizzaHub Vendor Premium (lifetime)" },
+    });
+    res.json({ url: session.url, id: session.id });
+  } catch (e) { res.status(502).json({ error: e.message }); }
+});
+
 app.use((err, _req, res, _next) => { console.error(err); res.status(err.status || 500).json({ error: err.message || "Server error" }); });
 
 ensureIndexes()
