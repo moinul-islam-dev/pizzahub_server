@@ -85,6 +85,23 @@ const verifyPremiumVendor = async (req, res, next) => {
   next();
 };
 async function freshUser(req, res, next) { next(); } // verifyAuth already loads the fresh DB user
+const validPizza = (b, partial = false) => {
+  if (!partial || b.name !== undefined) if (!String(b.name || "").trim()) return "Pizza name is required";
+  if (!partial || b.price !== undefined) if (!(+b.price > 0)) return "Valid price is required";
+  if (b.category !== undefined && !CATEGORIES.includes(b.category)) return "Invalid category";
+  if (!partial || b.description !== undefined) if (!String(b.description || "").trim()) return "Description is required";
+  return null;
+};
+const pizzaView = async (p) => {
+  // Always surface the vendor's current image (ImgBB or Google) when available —
+  // vendorName is stamped at creation, so gating on it would hide vendorImage.
+  if (!p.vendorName || p.vendorImage === undefined) {
+    const v = await (await col("user")).findOne({ _id: oid(p.vendorId) || p.vendorId }).catch(() => null);
+    if (v) p = { ...p, vendorName: p.vendorName || v.name, vendorEmail: p.vendorEmail || v.email, vendorImage: v.image || null };
+  }
+  return ser(p);
+};
+
 // ---------- auth (Better Auth JWT plugin lives in Next.js; Express verifies JWTs above) ----------
 
 app.get("/api/health", (_req, res) => res.json({ ok: true, service: "pizzaHub-express" }));
@@ -123,6 +140,35 @@ app.post("/api/upload/image", verifyAuth, upload.single("image"), async (req, re
     if (!r.ok || !data?.data?.url) return res.status(502).json({ error: data?.error?.message || "ImgBB upload failed" });
     res.json({ url: data.data.url, displayUrl: data.data.display_url || data.data.url, deleteUrl: data.data.delete_url || null });
   } catch (e) { res.status(502).json({ error: e.message || "ImgBB upload failed" }); }
+});
+
+// ---------- pizzas ----------
+app.get("/api/pizzas", async (req, res) => {
+  const { p, limit } = page(req);
+  const q = { status: "approved" };
+  const { search, category, sort } = req.query;
+  if (category && category !== "All") q.category = category;
+  if (search) q.$or = [{ name: new RegExp(search, "i") }, { description: new RegExp(search, "i") }];
+  const min = +req.query.minPrice, max = +req.query.maxPrice;
+  if (min > 0 || max > 0) q.price = { ...(min > 0 && { $gte: min }), ...(max > 0 && { $lte: max }) };
+  const sortObj = sort === "price-low" ? { price: 1 } : sort === "price-high" ? { price: -1 } : { createdAt: -1 };
+  const pizzas = await col("pizzas");
+  const [items, total] = await Promise.all([
+    pizzas.find(q).sort(sortObj).skip((p - 1) * limit).limit(limit).toArray(),
+    pizzas.countDocuments(q),
+  ]);
+  res.json(paged(await Promise.all(items.map(pizzaView)), total, p, limit));
+});
+
+app.get("/api/pizzas/:id", async (req, res) => {
+  const p = await (await col("pizzas")).findOne({ _id: oid(req.params.id) });
+  if (!p) return res.status(404).json({ error: "Pizza not found" });
+  if (p.status !== "approved") {
+    const u = await sessionUser(req).catch(() => null);
+    const allowed = u && (u.role === "admin" || String(u.id) === String(p.vendorId));
+    if (!allowed) return res.status(404).json({ error: "Pizza not found" });
+  }
+  res.json(await pizzaView(p));
 });
 
 app.use((err, _req, res, _next) => { console.error(err); res.status(err.status || 500).json({ error: err.message || "Server error" }); });
