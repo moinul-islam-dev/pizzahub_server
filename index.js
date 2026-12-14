@@ -56,6 +56,35 @@ async function sessionUser(req) {
   try { return await userFromJwt(req); } catch { return null; }
 }
 
+const verifyAuth = async (req, res, next) => {
+  try {
+    const user = await userFromJwt(req);
+    if (!user) return res.status(401).json({ error: "Unauthorized" });
+    req.user = user; next();
+  } catch { res.status(401).json({ error: "Unauthorized" }); }
+};
+const requireAuth = verifyAuth;
+
+const verifyRole = (...roles) => async (req, res, next) => {
+  if (!req.user) return res.status(401).json({ error: "Unauthorized" });
+  if (!roles.includes(req.user.role)) return res.status(403).json({ error: "Forbidden" });
+  next();
+};
+const requireRole = (...roles) => async (req, res, next) => {
+  if (!req.user) {
+    const user = await sessionUser(req).catch(() => null);
+    if (!user) return res.status(401).json({ error: "Unauthorized" });
+    req.user = user;
+  }
+  return verifyRole(...roles)(req, res, next);
+};
+const verifyPremiumVendor = async (req, res, next) => {
+  if (!req.user) return res.status(401).json({ error: "Unauthorized" });
+  if (req.user.role !== "vendor") return res.status(403).json({ error: "Forbidden" });
+  if (!req.user.premium) return res.status(403).json({ error: "Premium membership is required to add pizzas", code: "PREMIUM_REQUIRED" });
+  next();
+};
+async function freshUser(req, res, next) { next(); } // verifyAuth already loads the fresh DB user
 // ---------- auth (Better Auth JWT plugin lives in Next.js; Express verifies JWTs above) ----------
 
 app.get("/api/health", (_req, res) => res.json({ ok: true, service: "pizzaHub-express" }));
